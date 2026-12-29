@@ -1,10 +1,10 @@
-# The Curious Case of `SO_TIMEOUT` — A Watchdog Mistaken for a Stopwatch
+# Temporal Configuration Inconsistency (Part 2): What Exactly Timed Out?
 
 *Suggested pre-read — [Temporal Configuration Inconsistency: From Inefficiency to Vulnerabilities](https://sycure.wordpress.com/2026/12/09/temporal-configuration-inconsistency-from-inefficiency-to-vulnerabilities/)*
 
 ## Introduction
 
-_**In distributed systems, timing out is easy. Keeping the caller and the native mechanics of the implementation in the same moment of time is the hard part.**_
+_**In distributed systems, timing out is easy. Getting the underlying work to stop when the caller stops waiting is the hard part.**_
 
 In my previous article, I described a request with a five-second deadline and a thirty-second socket read timeout. If both timers started together and cancellation failed to interrupt the blocking read, the connection could remain occupied for another twenty-five seconds after the caller timed out.
 
@@ -18,7 +18,7 @@ The client sends the request and waits for a response. Once it has read the resp
 
 What happens if the caller’s deadline expires while the client is still waiting for a response? That’s where I started measuring how long the pool slot stayed occupied.
 
-![Two HTTP requests sharing one TCP connection, with separate time windows for connection establishment, pool leases, socket reads and request deadlines](tcp_lifetime_window.jpeg)
+![Two HTTP requests sharing one TCP connection, with separate time windows for connection establishment, pool leases, socket reads and request deadlines](tcp_lifeline_window.jpeg)
 
 *Figure 1. Simplified for clarity. Appendix 1 defines the timeout settings. Appendix 2 explains the assumptions and omissions.*
 
@@ -34,9 +34,9 @@ Classic calls [Java’s `Socket.setSoTimeout()`][classic-io]. Async sets a timeo
 
 ### Experimental setup
 
-I configured Jetty to delay its response for 2,600 ms, exceeding both the client-side response timeout and socket read timeout. This allowed me to measure how long connections remained leased before timing out and how that affected queued requests waiting for pool capacity. For detailed setup, please refer Appendix 3.
+I configured Jetty to delay its response for 2,600 ms, exceeding both the client-side response timeout and socket read timeout. This allowed me to measure how long connections remained leased before timing out and how that affected queued requests waiting for pool capacity. See Appendix 3 for the full setup.
 
-### Experiment Outcome
+### Experimental results
 
 | Socket default (ms) | Response timeout (ms) | Classic lease (ms) | Async lease (ms) | Classic acquisition failure (ms) | Async acquisition failure (ms) | Acquisition failures |
 |---:|---:|---:|---:|---:|---:|---:|
@@ -74,7 +74,8 @@ All four groups reported a timeout near 1.5 seconds. In the Async deadline group
 In the first Async deadline trial with TCP keepalive and linger disabled, the caller completed at 1,513.8 ms. The follow-up started at 2,355.1 ms. The original request received HTTP 200 headers at 3,750.9 ms. Apache reported the follow-up’s acquisition failure at 3,751.5 ms and released the original lease at 3,752.2 ms.
 
 #### What changed in Apache HttpClient 5.7?
-I repeated the experiment with Async 5.5.2 and 5.7 sharing the same outages (Appendix 5). Both versions completed the caller near 1.5 seconds, and every call to `cancel(true)` returned `true`. On 5.5.2 the slot stayed occupied for a median **2,225.50 ms after caller completion**. On 5.7 the pool typically freed it just before the caller completion event.
+
+I repeated the experiment with Async 5.5.2 and 5.7 sharing the same outages (Appendix 5). Both versions reported a timeout to the caller after about 1.5 seconds, and every call to `cancel(true)` returned `true`. On 5.5.2, the slot stayed occupied for a median **2,225.50 ms after caller completion**. On 5.7, the pool typically freed the slot just before the client recorded caller completion.
 
 | Apache Async | Limit | Caller (ms) | Pool release (ms) | Follow-ups succeeded |
 |---|---|---:|---:|---:|
@@ -131,7 +132,7 @@ The shared [Classic client](../src/main/java/temporal/client/apache/Classic.java
 
 | Setting | What it governs |
 |---|---|
-| Connection acquisition timeout | How long a request may wait for a pool slot. |
+| Connection acquisition timeout | The configured time budget for acquiring a pool slot. The client may report expiration later, depending on its implementation. |
 | Connection timeout | How long the client may spend establishing a new connection. A pooled connection can serve many requests after this timer ends. |
 | Socket read timeout (`SO_TIMEOUT`) | How long an individual blocking socket read may wait for data. |
 | Apache response timeout | The timeout applied to the endpoint for the exchange in the tested HTTP/1.1 paths. Pool acquisition happens earlier. |
@@ -310,7 +311,7 @@ I used a monotonic clock within each client JVM and the guest’s UTC clock to c
 
 ### 3. Resource lifetime during one shared outage
 
-The table pairs round 1 with TCP keepalive and linger disabled. Each clock starts at the corresponding client’s initial request. I converted follow-up durations to the same time origin. Read down each column by timestamp to compare the order of events.
+The table compares both clients during the first shared outage with TCP keepalive and linger disabled. For each client, I measured all times, including follow-up events, from the start of its initial request. The rows group events by type. To see which event happened first, compare the timestamps within each column.
 
 | Event | 5.5.2 (ms) | 5.7 (ms) |
 |---|---:|---:|
@@ -398,7 +399,7 @@ I extended the outage in Appendix 5 beyond the six-second socket read timeout. T
 | Application deadline | 1,500 ms from exchange creation, before pool acquisition. The application timed out the caller and invoked `cancel(true)` with hard cancellation enabled. |
 | Read settings | 6,000 ms socket timeout, Apache response timeout unset, 50 ms selector interval |
 | TCP settings | `SO_LINGER` disabled. TCP keepalive off or enabled with 1 s idle, 1 s between probes and three probes. |
-| Packet loss | Began 80 ms after all requests reached Jetty, before its response. Both directions stayed blocked until about 6.9 s after the round began. |
+| Packet loss | After detecting that all requests had reached Jetty, the driver waited 80 ms before applying the packet-drop rules. Traffic stayed blocked in both directions until about 6.9 s after the round began. |
 | Recovery | One follow-up GET per client after traffic returned |
 
 The summary tables report separate medians from the client’s `requestStart` event. **Caller** is the recorded caller completion. **Release** is when the pool regained the slot. **Disconnect** is the client’s session-disconnection callback. It does not measure kernel socket reclamation or the end of TCP `TIME_WAIT`. A release counted as **prompt** if it occurred by 100 ms after caller completion. Cleanup sometimes ran before the caller completion event was logged.
@@ -412,7 +413,7 @@ The summary tables report separate medians from the client’s `requestStart` ev
 | 5.5.2 | Reused | Off | 1,502.99 | 6,034.10 | 6,034.47 | 0/3 |
 | 5.5.2 | Reused | On | 1,503.75 | 4,125.44 | 4,126.31 | 0/3 |
 
-Five of six fresh connections released promptly. The exception released at 4,127 ms with keepalive enabled. All six reused connections remained leased after the application deadline. With keepalive off, median release tracked the six-second read timeout. With keepalive on, it came about 1.9 seconds earlier. All 12 follow-ups succeeded once traffic returned.
+The pool released the slot promptly in five of six trials with fresh connections. In the remaining trial, with keepalive enabled, the pool released the slot at 4,127 ms. All six reused connections remained leased after the application deadline. With keepalive off, median release tracked the six-second read timeout. With keepalive on, it came about 1.9 seconds earlier. All 12 follow-ups succeeded once traffic returned.
 
 ### 3. Paired comparison of 5.5.2 and 5.7
 
@@ -431,7 +432,7 @@ I ran eight clients through the same three outages, excluding warm-ups. This pai
 
 On reused connections, prompt releases rose from **0/6 in 5.5.2 to 6/6 in 5.7**. All 24 callers timed out, all 24 outer cancellations returned true and all 24 follow-ups succeeded. By the time I restored traffic, every original lease had ended. A successful follow-up here says little about capacity immediately after the deadline.
 
-On fresh 5.7 connections, three of six releases were late. With keepalive off, trial 3 completed the caller at **1,506.602 ms**, released the pool slot at **6,062.520 ms** and disconnected at **6,063.362 ms**. With keepalive on, trials 1 and 3 released at 4,101.008 and 4,105.396 ms. These six trials lacked internal cancellation tracing. The larger experiment below examined the mechanism separately.
+On fresh 5.7 connections, three of six releases were late. In trial 3 with keepalive off, the caller received the timeout at **1,506.602 ms**. The pool released the slot at **6,062.520 ms**, and the client recorded the disconnect at **6,063.362 ms**. With keepalive on, the pool released the slot at 4,101.008 ms in trial 1 and 4,105.396 ms in trial 3. These six trials lacked internal cancellation tracing. The larger experiment below examined the mechanism separately.
 
 ### 4. Repeating the fresh-connection test on 5.7
 
@@ -489,8 +490,6 @@ The following events came from trace-only trial 5 with keepalive off. All times 
 | 6,851.466 | Network | Traffic resumed. |
 
 The initiating thread replaced the active handler 3.6233 ms after the reactor installed it, **before Jetty received the request**. At the deadline the nested cancellation returned false, and the HTTP cancellation handler never ran. The other 39 trace-only requests selected HTTP execution and invoked that handler.
-
-I reported this fresh-connection cancellation race in [Apache HttpClient issue #3363](https://github.com/apache/httpcomponents-client/issues/3363).
 
 ### 6. Reproducing the race without dropping packets
 
