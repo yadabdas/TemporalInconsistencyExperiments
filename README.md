@@ -2,13 +2,25 @@
 
 Reproduce the Apache HttpClient experiments in [The Curious Case of `SO_TIMEOUT`](doc/SO_TIMEOUT.md). The [measured results](doc/results.md) cover the delayed Jetty response, packet loss, pool recovery and both cancellation races.
 
+I ran the reference experiments on a **MacBook Pro with a 2.0 GHz Intel Core i5 and 16 GB of RAM**. The Alpine guest used four virtual CPUs and 4 GiB of RAM. Timing and race frequency can vary with hardware, system load and thread scheduling.
+
+## Review before running
+
+Download the repository as a ZIP and extract it, or clone it with Git. I recommend reading the code before running it. Start with [run.sh](run.sh), then review [VM setup](setup-vm.sh), the [package downloader](experiments/alpine.py), the [guest launcher](experiments/guest.sh) and the [experiment drivers](experiments/). You can also [read the results](doc/results.md) without installing anything.
+
+Once you’re comfortable with the code, follow the [command-line instructions](#run-locally) below. Run as your normal user on a test machine. The suite downloads dependencies, starts local Java processes and boots temporary VMs. Packet loss is confined to the guest’s loopback interface. **Never run the guest init scripts or guest Java drivers directly on the host.**
+
+## License and disclaimer
+
+This project is licensed under the [Apache License, Version 2.0](LICENSE). I provide these experiments as is, without warranty. You’re responsible for deciding whether to run them in your environment. See sections 7 and 8 of the license for the warranty disclaimer and limits on liability.
+
 ## Run locally
 
 The full suite targets **Intel macOS** with hardware virtualization. The launcher uses Apple's Virtualization framework and an x86_64 Alpine kernel. Apple Silicon, Linux and Windows hosts need a different launcher or guest. Allow four virtual CPUs, 4 GiB for the guest, additional memory for the host JVMs and several GiB of free disk space.
 
 Install the Xcode Command Line Tools (including Swift and Git), a **JDK 21** and **Python 3.11 or newer**. The setup also uses macOS `curl` and `codesign`. The first run needs HTTPS access to Alpine's CDN, Gradle and Maven repositories. The Gradle wrapper is included.
 
-After cloning the repository, run these commands from its root. If your JDK is outside the macOS Java registry, set `JAVA_HOME` to its home directory instead of using `java_home`.
+Open Terminal in the cloned or extracted project directory. If the ZIP extraction removed executable permissions, run `chmod +x gradlew run.sh setup-vm.sh` first. If your JDK is outside the macOS Java registry, set `JAVA_HOME` to its home directory instead of using `java_home`.
 
 ```bash
 export JAVA_HOME="$(/usr/libexec/java_home -v 21)"
@@ -27,7 +39,7 @@ python3 --version
 
 [setup-vm.sh](setup-vm.sh) uses a [Python builder](experiments/alpine.py) and a [SHA-256 manifest](experiments/alpine.sha256) to fetch about 103 MiB of Alpine 3.22 packages. It verifies each package before unpacking it, then assembles the kernel, matching modules, BusyBox, OpenJDK 21 and legacy iptables under `.vm/`. It compiles and locally signs the [Swift launcher](experiments/guest.swift).
 
-The self-test boots a disposable guest, starts Java, loads the filter modules, checks a loopback rule and powers off. Look for `ALPINE_READY` in `build/vm-check.log`. The guest has no external network adapter. Run the suite as your normal user. **Never run the guest init scripts or guest Java drivers directly on the host.**
+The self-test boots a disposable guest, starts Java, loads the filter modules, checks a loopback rule and powers off. Look for `ALPINE_READY` in `build/vm-check.log`. The guest has no external network adapter.
 
 The setup reuses an existing guest after checking its files and booting it. To prepare a separate copy, run the following with a new directory path.
 
@@ -56,4 +68,4 @@ Keep `VM_BASE` exported for subsequent runs. The directory must either be absent
 | Appendix 6 | `bash experiments/guest.sh held` | Held responses on Linux |
 | Appendix 6 | `bash experiments/host.sh mac` | Held responses on macOS |
 
-The first measurement pass overlapped part of the read sweep with the race guest. Timing and scheduling can vary. The full script runs sequentially to reduce interference. The guest uses Java 21.0.11, four vCPUs and 4 GiB. The host used Java 21.0.13.1. Apache versions are 5.5.2 and 5.7, with 5.6.6 also tested in the separate acquisition probe.
+The first measurement pass overlapped part of the read sweep with the race guest. Timing and scheduling can vary. The full script runs sequentially to reduce interference. The guest used Java 21.0.11 and the host used Java 21.0.13.1. Apache versions are 5.5.2 and 5.7, with 5.6.6 also tested in the separate acquisition probe.

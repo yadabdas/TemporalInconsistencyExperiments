@@ -12,9 +12,11 @@ I tested how Apache HttpClient handles timeouts and cancellation. In one Async t
 
 **When we say a request has timed out, what exactly has stopped waiting, and what is still tied up?**
 
-Let’s follow two HTTP requests over a single TCP connection. The connection timeout limits how long the client can take to establish the connection. If the pooled connection remains open and usable, the second request skips that step.
-Once a TCP connection is created, put in a connection pool (usually) and connection is established, a request processor would lease a connection object from the pool and send Http request and wait(pay attention here) for response. The wait is at the core of understanding many performance issues and vulnerabilities we face in network applications.
-As the client receives response from server, it would read from underlying socket using underlying plain old file descriptors read. That read is where most of the fun happens and residues of that fun further spreads seeps into application level code in various names such as api request timeout, sdk deadline etc.
+Let’s follow two HTTP/1.1 requests over a single TCP connection. The first request leases a slot from the pool. If that slot has no usable connection, the client opens one. The acquisition timeout governs the wait for a slot. The connection timeout governs the next step, establishing the TCP connection.
+
+The client sends the request and waits for a response. Once it has read the response body, it can return the connection to the pool. If the connection is still open and usable when the second request leases it, the client skips connection establishment.
+
+What happens if the caller’s deadline expires while the client is still waiting for a response? That’s where I started measuring how long the pool slot stayed occupied.
 
 ![Two HTTP requests sharing one TCP connection, with separate time windows for connection establishment, pool leases, socket reads and request deadlines](tcp_lifetime_window.jpeg)
 
@@ -42,7 +44,7 @@ I configured Jetty to delay its response for 2,600 ms, exceeding both the client
 | 2,000 | 500 | 524.4 | 515.5 | — | — | 0/32 |
 | 2,000 | Unset | 2,012.2 | 2,028.6 | 804.0 | **1,907.4** | 32/32 |
 
-*Table 1. Lease duration runs from acquisition to release for the first four requests in each batch. Acquisition failure runs from entering the queue to the failure callback. Times are medians across both idle limits. The last column counts queued failures across both clients.*
+*Table 1. For the first four requests in each batch, I measured lease duration from successful acquisition to release. For queued requests that failed, I measured from `acquisitionStart` to `acquisitionFailed`. Times are medians across both idle limits. The last column counts queued failures across both clients.*
 
 Quadrupling the socket default barely changed lease duration while the 500 ms response timeout was in effect. Removing that override left the socket read timeout in control. All four slots stayed busy for about two seconds.
 
@@ -52,9 +54,11 @@ Reducing the pool’s idle limit from 3,000 ms to 200 ms had little effect on th
 
 ### 1.1 Response timeout vs. application deadline
 
-I then used a one-slot pool, a six-second socket timeout and a reused HTTP/1.1 connection. After Jetty received the request, I dropped packets in both directions. I restored traffic after at least 2.2 seconds and issued a follow-up request.
+I then used a one-slot pool, a six-second socket timeout and a reused HTTP/1.1 connection. After Jetty received the request, I dropped packets in both directions. I restored traffic at least 2.2 seconds after the round began and immediately issued a follow-up request.
 
-I tested two ways to enforce a 1.5-second limit. In the first, Apache enforced a response timeout. In the second, my application started a timer at submission, reported a timeout to the caller and requested cancellation. For Async, it called `cancel(true)` on the future returned by Apache.
+I tested two ways to enforce a 1.5-second limit. In the first, Apache enforced a response timeout. In the second, my application measured the deadline from the moment a worker created the HTTP exchange, before pool acquisition. Time spent waiting for a worker was outside that budget.
+
+When the deadline expired, the application completed the caller’s result with a timeout and requested cancellation. For Async, it called `cancel(true)` on the future returned by Apache.
 
 | Apache client | Limit | Caller (ms) | Pool release (ms) | Follow-ups succeeded |
 |---|---|---:|---:|---:|
@@ -63,7 +67,7 @@ I tested two ways to enforce a 1.5-second limit. In the first, Apache enforced a
 | Async | Response timeout | 1,523 | 1,522 | 30/30 |
 | Async | Application deadline | 1,502 | 3,726 | 0/30 |
 
-*Table 2. Median elapsed time from submission during brief packet loss. Each row covers 30 requests across shared outages.*
+*Table 2. Median elapsed time from the client’s `requestStart` event during brief packet loss. Each row covers 30 requests across shared outages.*
 
 All four groups reported a timeout near 1.5 seconds. In the Async deadline group, the original request still held the slot when I restored traffic. **None of the 30 follow-ups reached Jetty.**
 
@@ -101,7 +105,7 @@ What started as an investigation into timeout configuration turned into an inves
 
 This is the same structural failure mode I wrote about in [Temporal Configuration Inconsistency: From Inefficiency to Vulnerabilities](https://sycure.wordpress.com/2026/12/09/temporal-configuration-inconsistency-from-inefficiency-to-vulnerabilities/), just seen from the socket and pool side.
 
-`SO_TIMEOUT` watches for a stalled read. A deadline limits how long the caller should wait. When they disagree, the system splits across two timelines. In distributed systems, timing out is easy. Keeping the caller and the native mechanics of the implementation in the same moment of time is the hard part.
+`SO_TIMEOUT` watches for a stalled read. A deadline limits how long the caller should wait. Whether the underlying operation stops when that deadline expires depends on how cancellation propagates through the implementation. That’s why I measure when the pool releases the slot separately from when the caller times out.
 
 I plan to run the same tests against popular SDK clients, including the AWS SDK (both Apache-based and CRT-based), to see how their timeout and cancellation layers interact with the underlying HTTP client.
 
@@ -206,7 +210,7 @@ For clarity, the diagram omits the following details.
 | Automatic retries | Disabled |
 | Repetitions | 1 warm-up and 4 measured batches per configuration |
 
-* Lease duration measures the elapsed time between successful connection acquisition and connection release. It includes the time spent waiting for the server response. Acquisition latency measures the time spent waiting for a pool slot to become available.
+* Lease duration measures the elapsed time between successful connection acquisition and connection release. It includes the time spent waiting for the server response. The client records `acquisitionStart` just before asking the pool for a slot. I did not measure the exact instant the pool enqueued the request. Classic records `acquisitionFailed` when the lease attempt throws an exception. Async records it in the failure callback.
 
 ## Appendix 4 - Experimental setup
 
@@ -235,7 +239,7 @@ I issued a follow-up request immediately after restoring network connectivity to
 | Async reactor selector interval | 50 ms |
 | Automatic retries | Disabled |
 | Network failure simulation | Bidirectional TCP packet drops after Jetty received the requests |
-| Traffic restoration | At least 2,200 ms after initial request submission |
+| Traffic restoration | At least 2,200 ms after the round began, once all initial callers had finished |
 | Observed packet-loss duration | 2,144–2,319 ms |
 | Recovery test | One follow-up request per client immediately after traffic restoration |
 | Repetitions | 5 measured rounds per configuration following connection warm-up |
@@ -391,13 +395,13 @@ I extended the outage in Appendix 5 beyond the six-second socket read timeout. T
 | Server | Jetty 12.0.33 delayed response headers by 600 ms |
 | Pool | One slot per client, 800 ms acquisition timeout |
 | Connection selection | 1,100 ms pause between rounds. Idle eviction after 400 ms for fresh connections or 4,000 ms for reuse. Acquisition and connection assignment events verified the path. |
-| Application deadline | 1,500 ms from submission. The application timed out the caller and invoked `cancel(true)` with hard cancellation enabled. |
+| Application deadline | 1,500 ms from exchange creation, before pool acquisition. The application timed out the caller and invoked `cancel(true)` with hard cancellation enabled. |
 | Read settings | 6,000 ms socket timeout, Apache response timeout unset, 50 ms selector interval |
 | TCP settings | `SO_LINGER` disabled. TCP keepalive off or enabled with 1 s idle, 1 s between probes and three probes. |
-| Packet loss | Began 80 ms after all requests reached Jetty, before its response. Both directions stayed blocked until about 6.9 s after submission. |
+| Packet loss | Began 80 ms after all requests reached Jetty, before its response. Both directions stayed blocked until about 6.9 s after the round began. |
 | Recovery | One follow-up GET per client after traffic returned |
 
-The tables report separate medians from request submission. **Caller** is the recorded caller completion. **Release** is when the pool regained the slot. **Disconnect** is the client’s session-disconnection callback. It does not measure kernel socket reclamation or the end of TCP `TIME_WAIT`. A release counted as **prompt** if it occurred by 100 ms after caller completion. Cleanup sometimes ran before the caller completion event was logged.
+The summary tables report separate medians from the client’s `requestStart` event. **Caller** is the recorded caller completion. **Release** is when the pool regained the slot. **Disconnect** is the client’s session-disconnection callback. It does not measure kernel socket reclamation or the end of TCP `TIME_WAIT`. A release counted as **prompt** if it occurred by 100 ms after caller completion. Cleanup sometimes ran before the caller completion event was logged.
 
 ### 2. Baseline results for 5.5.2
 
@@ -462,7 +466,7 @@ Across all four modes, the 160 callers timed out, all 160 outer cancellations re
 
 In 5.7, the lease step uses a separate cancellation holder. The direct connect step in `AsyncConnectExec` still evaluates `connectEndpoint(...)` before it calls `operation.setDependency(...)`. A reactor thread can finish connecting and start HTTP execution during that interval. The initiating thread can then overwrite the active exchange’s cancellation handler with the already-completed connect future.
 
-The following events came from trace-only trial 5 with keepalive off. All times are milliseconds from submission.
+The following events came from trace-only trial 5 with keepalive off. All times are milliseconds from the client’s `requestStart` event.
 
 | Elapsed (ms) | Layer | Observation |
 |---:|---|---|
