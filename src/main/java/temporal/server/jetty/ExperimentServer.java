@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 https://github.com/yadabdas
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package temporal.server.jetty;
 
 import org.eclipse.jetty.io.*;

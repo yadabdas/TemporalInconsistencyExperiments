@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 https://github.com/yadabdas
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package temporal.launcher;
 
 import com.fasterxml.jackson.databind.*;

@@ -4,6 +4,8 @@
 
 ## Introduction
 
+_**A timeout tells the caller to stop waiting. It does not automatically tell the pool to stop holding the connection.**_
+
 In my previous article, I described a request with a five-second deadline and a thirty-second socket read timeout. If both timers started together and cancellation failed to interrupt the blocking read, the connection could remain occupied for another twenty-five seconds after the caller timed out.
 
 I tested how Apache HttpClient handles timeouts and cancellation. In one Async test, the caller timed out after about 1.5 seconds. The pool’s only slot stayed occupied for another 4.5 seconds.
@@ -90,6 +92,15 @@ I reproduced the race on Linux without dropping packets. The slot was still leas
 
 
 ## Conclusion
+
+
+**Could the next request run?**
+
+In the brief Async 5.5.2 outage, both the response timeout and the application deadline timed the caller out near 1.5 seconds. With the response timeout, every follow-up succeeded. With only the application deadline, none did. The single pool slot stayed occupied.On reused connections, Apache HttpClient 5.7 changed that result from 0/30 to 30/30. Fresh connections still exposed a separate cancellation race, even without packet loss. SO_TIMEOUT only watches individual reads. 
+
+An application deadline only limits how long the caller waits. Neither guarantees that the connection has been released. On older Async clients especially, a successful cancel(true) means the future completed, not that the pool slot is free.Prefer the client’s response timeout when you need the slot back promptly. If you use application deadlines, size the pool with headroom and treat a cancelled request as still occupying capacity until you observe the lease return.
+
+I plan to run the same tests against popular SDK clients, including the AWS SDK (both Apache-based and CRT-based), to see how their timeout and cancellation layers interact with the underlying HTTP client.
 
 **Could the next request run?** In the brief Apache Async 5.5.2 outage, both limits timed out the caller in about 1.5 seconds. With a response timeout, all 30 follow-ups succeeded. With the application deadline alone, all 30 failed.
 
