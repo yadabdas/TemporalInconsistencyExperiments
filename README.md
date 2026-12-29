@@ -10,6 +10,12 @@ Download the repository as a ZIP and extract it, or clone it with Git. I recomme
 
 Once you’re comfortable with the code, follow the [command-line instructions](#run-locally) below. Run as your normal user on a test machine. The suite downloads dependencies, starts local Java processes and boots temporary VMs. Packet loss is confined to the guest’s loopback interface. **Never run the guest init scripts or guest Java drivers directly on the host.**
 
+## Firewall safeguards and Gradle verification
+
+**Packet loss stays inside the guest.** The [firewall helper](experiments/guest-firewall) checks for the VM marker file and kernel boot flag, then verifies that loopback is the only network interface. If any check fails, it refuses to change firewall rules. During an outage, a dedicated `TEMPORAL_18080` chain drops only loopback TCP traffic to or from port 18080. Cleanup removes the experiment’s rules and chain without flushing `OUTPUT`.
+
+**Gradle verifies new downloads.** The wrapper checks the Gradle 9.3.0 binary ZIP against the SHA-256 value pinned in [gradle-wrapper.properties](gradle/wrapper/gradle-wrapper.properties). A mismatch stops the build. The [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html) skips this check when reusing a cached distribution. You can compare the pinned value with [Gradle’s published checksums](https://gradle.org/release-checksums/).
+
 ## License and disclaimer
 
 This project is licensed under the [Apache License, Version 2.0](LICENSE). I provide these experiments as is, without warranty. You’re responsible for deciding whether to run them in your environment. See sections 7 and 8 of the license for the warranty disclaimer and limits on liability.
@@ -39,7 +45,7 @@ python3 --version
 
 [setup-vm.sh](setup-vm.sh) uses a [Python builder](experiments/alpine.py) and a [SHA-256 manifest](experiments/alpine.sha256) to fetch about 103 MiB of Alpine 3.22 packages. It verifies each package before unpacking it, then assembles the kernel, matching modules, BusyBox, OpenJDK 21 and legacy iptables under `.vm/`. It compiles and locally signs the [Swift launcher](experiments/guest.swift).
 
-The self-test boots a disposable guest, starts Java, loads the filter modules, checks a loopback rule and powers off. Look for `ALPINE_READY` in `build/vm-check.log`. The guest has no external network adapter.
+The [self-test](experiments/smoke-init) boots a disposable guest, starts Java and exercises the firewall. It simulates an interrupted round and verifies that an unrelated rule survives cleanup before powering off. Look for `ALPINE_READY` in `build/vm-check.log`. The guest has no external network adapter.
 
 The setup reuses an existing guest after checking its files and booting it. To prepare a separate copy, run the following with a new directory path.
 
