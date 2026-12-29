@@ -22,7 +22,7 @@ What happens if the caller’s deadline expires while the client is still waitin
 
 *Figure 1. Simplified for clarity. Appendix 1 defines the timeout settings. Appendix 2 explains the assumptions and omissions.*
 
-The [reproduction guide](#reproducing-the-experiments) links each experiment to its code and measured results.
+You can find the code, setup instructions and measured results in [TemporalInconsistencyExperiments on GitHub](https://github.com/yadabdas/TemporalInconsistencyExperiments). The [reproduction guide](#reproducing-the-experiments) links each experiment to its source files and results.
 
 ## 1. Which timeout controls the read?
 
