@@ -2,6 +2,8 @@
 
 Reproduce the Apache HttpClient experiments in [Temporal Configuration Inconsistency (Part 2): What Exactly Timed Out?](doc/SO_TIMEOUT.md). The [measured results](doc/results.md) cover the delayed Jetty response, packet loss, pool recovery and both cancellation races.
 
+**AI assistance** — The idea and direction were my own. I used OpenAI’s ChatGPT and Codex to help write the test code, set up and run the experiments, analyze the results, and draft and edit the project documentation.
+
 I ran the reference experiments on a **MacBook Pro with a 2.0 GHz Intel Core i5 and 16 GB of RAM**. The Alpine guest used four virtual CPUs and 4 GiB of RAM. Timing and race frequency can vary with hardware, system load and thread scheduling.
 
 ## Review before running

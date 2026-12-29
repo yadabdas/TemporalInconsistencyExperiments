@@ -2,6 +2,8 @@
 
 *Suggested pre-read — [Temporal Configuration Inconsistency: From Inefficiency to Vulnerabilities](https://sycure.wordpress.com/2026/12/09/temporal-configuration-inconsistency-from-inefficiency-to-vulnerabilities/)*
 
+**AI assistance** — The idea and direction were my own. I used OpenAI’s ChatGPT and Codex to help write the test code, set up and run the experiments, analyze the results, and draft and edit this article.
+
 ## Introduction
 
 _**In distributed systems, timing out is easy. Getting the underlying work to stop when the caller stops waiting is the hard part.**_
