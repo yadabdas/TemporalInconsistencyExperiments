@@ -4,6 +4,8 @@
 
 ## Introduction
 
+_**In distributed systems, timing out is easy. Keeping the caller and the native mechanics of the implementation in the same moment of time is the hard part.**_
+
 In my previous article, I described a request with a five-second deadline and a thirty-second socket read timeout. If both timers started together and cancellation failed to interrupt the blocking read, the connection could remain occupied for another twenty-five seconds after the caller timed out.
 
 I tested how Apache HttpClient handles timeouts and cancellation. In one Async test, the caller timed out after about 1.5 seconds. The pool’s only slot stayed occupied for another 4.5 seconds.
@@ -97,7 +99,11 @@ On reused connections, switching to 5.7 changed the paired deadline result from 
 
 What started as an investigation into timeout configuration turned into an investigation of cancellation propagation and resource management. The same configuration produced different outcomes depending on the client implementation, library version, connection reuse and even the order in which threads executed.
 
-`SO_TIMEOUT` watches for a stalled read. A deadline limits how long the caller should wait. Neither tells me when the next request can use the pool. I measure that separately.
+This is the same structural failure mode I wrote about in [Temporal Configuration Inconsistency: From Inefficiency to Vulnerabilities](https://sycure.wordpress.com/2026/12/09/temporal-configuration-inconsistency-from-inefficiency-to-vulnerabilities/), just seen from the socket and pool side.
+
+`SO_TIMEOUT` watches for a stalled read. A deadline limits how long the caller should wait. When they disagree, the system splits across two timelines. In distributed systems, timing out is easy. Keeping the caller and the native mechanics of the implementation in the same moment of time is the hard part.
+
+I plan to run the same tests against popular SDK clients, including the AWS SDK (both Apache-based and CRT-based), to see how their timeout and cancellation layers interact with the underlying HTTP client.
 
 ### Reproducing the experiments
 

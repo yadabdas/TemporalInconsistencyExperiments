@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 https://github.com/yadabdas
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package temporal.client.apache;
 
 import org.apache.hc.client5.http.config.RequestConfig;

@@ -1,3 +1,8 @@
+<!--
+  ~ Copyright 2026 https://github.com/yadabdas
+  ~ SPDX-License-Identifier: Apache-2.0
+  -->
+
 <configuration>
   <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
     <encoder><pattern>%date %-5level %logger - %msg%n</pattern></encoder>
