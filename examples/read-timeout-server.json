@@ -1,0 +1,4 @@
+{
+  "http": { "requestIdleMs": 500, "connectionIdleMs": 1000 },
+  "app": { "mode": "DELAYED", "responseMs": 2600, "closeAfterResponse": true }
+}

@@ -1,0 +1,96 @@
+from pathlib import Path
+import json,csv,collections,statistics,datetime
+root=Path(__file__).resolve().parent
+def load(n):
+    return sorted((json.loads(l) for p in (root/n).glob('*.jsonl') for l in p.open()),key=lambda e:e['nanoTime'])
+def read(n):return list(csv.DictReader((root/(n+'.csv')).open()))
+def write(n,rows):
+    with (root/(n+'.csv')).open('w',newline='') as f:
+        w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
+def utc(t):return datetime.datetime.fromisoformat(t.replace('Z','+00:00'))
+def ms(e,origin):return round((utc(e['timestamp'])-utc(origin)).total_seconds()*1000,3) if e else None
+def delta(e,o):return round((e['nanoTime']-o['nanoTime'])/1e6,3) if e and o else None
+def med(rs,k):
+    vs=[r[k] for r in rs if r[k]!=None]
+    return round(statistics.median(vs),2) if vs else None
+marks={}
+for l in (root/'journal.log').read_text().splitlines():
+ a=l.split()
+ if not a:continue
+ if a[0]=='start':m=marks[a[1],int(a[2])]={}
+ if a[0] in ('drop','restore'):m[a[0]]=a[2]
+ if 'DROP' in a and int(a[0]):m[a[-1]]=int(a[0])
+assert len(marks)==15 and all(len(m)==4 for m in marks.values())
+pool=read('pool')
+srv=collections.defaultdict(dict)
+for e in load('jetty'):srv[e['requestId']][e['type']]=e
+tcp=collections.defaultdict(list)
+for line in (root/'sockets.txt').read_text().splitlines():
+ a=line.split()
+ if a[0]=='sample':
+  v={};tcp[a[1],int(a[2])].append((a[4],v))
+ elif a[5].endswith(':46A0'):v[int(a[4].split(':')[-1],16)]=a[6]
+obs=[]
+for path in sorted(root.glob('async-*.json')):
+ name=path.stem
+ _,ver,l,ka,mode=name.split('-')
+ version='5.5.2' if ver=='old' else '5.7'
+ cfg=json.loads(path.read_text())
+ assert cfg['http']['socketReadMs']==6000 and cfg['pool']['maxTotal']==1 and cfg['app']['deadlineMs']==(1500 if mode=='deadline' else 0)
+ log=(root/(name+'.log')).read_text()
+ assert 'httpclient5-'+version+'.jar' in log
+ if 'ERROR' in log:print('log warning',name)
+ es=load(name)
+ starts=[e for e in es if e['type']=='requestStart']
+ assert len(starts) in (11,12,13)
+ for i in range(1,6):
+  key=('-1' if l=='off' else l,i)
+  mark=marks[key]
+  s,h=starts[-10:][2*i-2:2*i]
+  q,r=[{e['type']:e for e in es if e['requestId']==u['requestId']} for u in (s,h)]
+  sid=s['requestId'];hid=h['requestId']
+  d=q['callerComplete']; cid=d['connectionId']
+  con={e['type']:e for e in es if e['connectionId']==cid}
+  a=con['connectionOpened']['attributes'];port=a['port'];opt=a['effective']
+  assert opt['SO_KEEPALIVE']==(ka=='true') and opt['SO_LINGER']==int(key[0])
+  ss=srv[sid];rr=srv[hid]
+  def rel(time):return round((utc(time)-utc(s['timestamp'])).total_seconds()*1000,3)
+  assert ms(ss['requestArrival'],mark['drop'])<0 and ms(ss['responseStart'],mark['drop'])>0
+  assert ms(d,mark['restore'])<0 and ms(h,mark['restore'])>=0 and d['outcome']=='timeout'
+  dr=rel(mark['drop']);rest=rel(mark['restore'])
+  samples=[x for x in pool if x['client']==name and int(x['round'])==i]
+  states=[(rel(t),v.get(port)) for t,v in tcp[key] if rel(t)<rest]
+  assert states[0][1]=='01',(name,i,states)
+  last=max(t for t,state in states if state=='01')
+  gone=next((t for t,state in states if t>last and not state),None)
+  close=con.get('connectionClosed')
+  if close and ms(close,mark['restore'])>=0:close=None
+  cancel=q.get('cancelReturn',{}).get('attributes',{})
+  def ns(k):return round((cancel[k]-s['nanoTime'])/1e6,3) if cancel else None
+  def at(k):return delta(q.get(k),s)
+  def server(k):return ms(ss.get(k),s['timestamp'])
+  def follow(k):return delta(r.get(k),h)
+  outcome=r['callerComplete']
+  obs.append(dict(version=version,mode=mode,linger=l,ka=ka,trial=i,request=sid,followId=hid,port=port,reused='connectionReused' in q,
+    acquisitionStart=at('acquisitionStart'),acquired=at('acquisitionComplete'),reuse=at('connectionReused'),arrival=server('requestArrival'),drop=dr,serverResponse=server('responseStart'),serverWrite=server('writeComplete'),
+    deadline=at('deadlineExpired'),cancelStart=at('cancellationStart'),invoke=ns('before'),cancelReturned=ns('after'),cancelToRelease=round(at('connectionReleased')-ns('before'),3) if cancel else None,accepted=cancel.get('accepted'),cancelCost=round(ns('after')-ns('before'),3) if cancel else None,
+    timeout=at('timeout'),caller=at('callerComplete'),release=at('connectionReleased'),held=delta(q['connectionReleased'],q['acquisitionComplete']),lag=delta(q['connectionReleased'],d),close=delta(close,s),lastEstablished=last,firstAbsent=gone,
+    restore=rest,leased=float(samples[-3]['leased']),headers=at('responseHeaders'),status=q.get('responseHeaders',{}).get('attributes',{}).get('status'),
+    followStart=delta(h,s),followFromRestore=ms(h,mark['restore']),followAcquireStart=follow('acquisitionStart'),followAcquire=follow('acquisitionComplete'),followFailure=follow('acquisitionFailed'),followOpen=follow('connectionAssigned'),
+    followWait=delta(r.get('acquisitionFailed',r.get('acquisitionComplete')),r.get('acquisitionStart')),followArrival=ms(rr.get('requestArrival'),h['timestamp']),followHeaders=follow('responseHeaders'),followRelease=follow('connectionReleased'),followCaller=follow('callerComplete'),
+    followSuccess=outcome['outcome']=='ok',error=outcome['attributes'].get('exception','').split(':')[0],endAvailable=float(samples[-1]['available'])))
+assert len(obs)==120
+write('observations',obs)
+for keys,fn in [(('mode','version'),'layers'),(('mode','version','ka','linger'),'settings')]:
+ groups=collections.defaultdict(list)
+ for x in obs:groups[tuple(x[k] for k in keys)].append(x)
+ results=[]
+ for k,rs in groups.items():
+  print(k,collections.Counter((x['reused'],x['followSuccess'],x['error']) for x in rs)) if fn=='layers' else None
+  sums=dict(zip(keys,k));sums['n']=len(rs)
+  for field in list(obs[0])[8:]:
+   if field=='error':continue
+   if field in ['reused','accepted','leased','followSuccess','endAvailable']:sums[field]=sum(int(x[field] or 0) for x in rs)
+   else:sums[field]=med(rs,field)
+  results.append(sums)
+ write(fn,results)

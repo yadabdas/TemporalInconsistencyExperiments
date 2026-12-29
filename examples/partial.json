@@ -1,0 +1,4 @@
+{
+  "app": { "mode": "PARTIAL", "responseMs": 1500, "payloadBytes": 2048 },
+  "telemetry": { "rotation": "MINUTE" }
+}

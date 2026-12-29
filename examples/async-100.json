@@ -1,0 +1,5 @@
+{
+  "reactor": { "selectIntervalMs": 100 },
+  "http": { "responseMs": 300 },
+  "app": { "deadlineMs": 0 }
+}

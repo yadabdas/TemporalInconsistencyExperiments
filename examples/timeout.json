@@ -1,0 +1,5 @@
+{
+  "http": { "responseMs": 300 },
+  "pool": { "maxTotal": 2, "maxPerRoute": 2 },
+  "app": { "deadlineMs": 3000 }
+}

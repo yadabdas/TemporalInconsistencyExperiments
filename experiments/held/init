@@ -1,0 +1,22 @@
+#!/bin/sh
+export PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/lib/jvm/java-21-openjdk/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+hostname localhost
+ip link set lo up
+mkdir -p /run
+cd /work
+for n in 1 2 3 4; do
+ for mode in stock trace; do
+  prefix=
+  if [ "$mode" = trace ]; then prefix=/trace:; fi
+  java -Xmx128m -XX:ActiveProcessorCount=4 -Dprobe=$mode -cp "${prefix}/classes:/next/*" Fast 500 > "$mode-$n.log" 2>&1 &
+ done
+done
+wait
+echo DATASTART
+tar czf - . | base64
+echo DATAEND
+poweroff -f

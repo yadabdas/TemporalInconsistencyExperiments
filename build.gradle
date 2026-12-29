@@ -1,0 +1,26 @@
+plugins { id 'java-library' }
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+repositories { mavenCentral() }
+dependencies {
+    implementation 'org.eclipse.jetty:jetty-server:12.0.33'
+    implementation 'org.apache.httpcomponents.client5:httpclient5:5.5.2'
+    implementation 'io.micrometer:micrometer-registry-prometheus:1.16.3'
+    implementation 'org.slf4j:slf4j-api:2.0.17'
+    implementation 'ch.qos.logback:logback-classic:1.5.32'
+    implementation 'com.fasterxml.jackson.core:jackson-databind:2.21.1'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.14.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.14.2'
+}
+test {
+    useJUnitPlatform()
+    systemProperty 'experiment.classpath', sourceSets.main.runtimeClasspath.asPath
+}
+['client', 'server'].each { role ->
+    tasks.register(role, JavaExec) {
+        classpath = sourceSets.main.runtimeClasspath
+        javaLauncher = javaToolchains.launcherFor(java.toolchain)
+        if (role == "client") standardInput = System.in
+        mainClass = "temporal.launcher.${role.capitalize()}Main"
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "http": { "socketReadMs": 2000, "responseMs": 500 },
+  "app": { "deadlineMs": 0 },
+  "pool": { "maxTotal": 4, "maxPerRoute": 4, "acquireMs": 800, "evictIdleMs": 200 },
+  "reactor": { "selectIntervalMs": 50 }
+}
