@@ -1,5 +1,11 @@
 #!/bin/sh
+if [ "$$" != 1 ] || [ "$0" != /init ] || [ ! -f /temporal-guest ]; then
+  echo "This script must run as /init in the experiment VM" >&2
+  exit 1
+fi
 export PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/lib/jvm/java-21-openjdk/bin
+trap '/temporal-firewall cleanup || true; /bin/busybox poweroff -f' EXIT
+set -e
 /bin/busybox --install -s /bin
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
@@ -8,15 +14,13 @@ hostname localhost
 ip link set lo up
 mkdir -p /run
 for mod in x_tables ip_tables iptable_filter xt_tcpudp; do insmod /$mod.ko; done
-iptables-legacy -A OUTPUT -o lo -p tcp --sport 18080 -j DROP
-iptables-legacy -nvL OUTPUT
-iptables-legacy -F OUTPUT
+/temporal-firewall prepare
 java -version
 cd /work
 if test -f /classes/Run.class; then
  java -cp '/classes:/old/*' Run
+ /temporal-firewall cleanup
  echo DATASTART
  tar czf - . | base64
  echo DATAEND
 fi
-poweroff -f

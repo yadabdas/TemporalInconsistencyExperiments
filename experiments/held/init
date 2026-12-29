@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ "$$" != 1 ] || [ "$0" != /init ] || [ ! -f /temporal-guest ]; then
+  echo "This script must run as /init in the experiment VM" >&2
+  exit 1
+fi
 export PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/lib/jvm/java-21-openjdk/bin
 /bin/busybox --install -s /bin
 mount -t devtmpfs devtmpfs /dev

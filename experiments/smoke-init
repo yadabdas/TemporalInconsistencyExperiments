@@ -1,17 +1,30 @@
 #!/bin/sh
+if [ "$$" != 1 ] || [ "$0" != /init ] || [ ! -f /temporal-guest ]; then
+  echo "This script must run as /init in the experiment VM" >&2
+  exit 1
+fi
 export PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/lib/jvm/java-21-openjdk/bin
-/bin/busybox --install -s /bin
-trap 'poweroff -f' EXIT
+trap '/temporal-firewall cleanup || true; /bin/busybox poweroff -f' EXIT
 set -e
+/bin/busybox --install -s /bin
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 hostname localhost
 ip link set lo up
+mkdir -p /run
 uname -r
 java -version
 for mod in x_tables ip_tables iptable_filter xt_tcpudp; do insmod /$mod.ko; done
-iptables-legacy -A OUTPUT -o lo -p tcp --sport 18080 -j DROP
-iptables-legacy -nvL OUTPUT
-iptables-legacy -F OUTPUT
+/temporal-firewall prepare
+# An unrelated rule must survive a full start/stop/cleanup cycle.
+iptables-legacy -A OUTPUT -o lo -p tcp --dport 18081 -j ACCEPT
+/temporal-firewall start
+/temporal-firewall stats
+/temporal-firewall stop
+# Simulate an interrupted round that exits without an explicit stop.
+/temporal-firewall start
+/temporal-firewall cleanup
+iptables-legacy -C OUTPUT -o lo -p tcp --dport 18081 -j ACCEPT
+iptables-legacy -D OUTPUT -o lo -p tcp --dport 18081 -j ACCEPT
 echo ALPINE_READY

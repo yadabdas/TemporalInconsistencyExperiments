@@ -48,11 +48,11 @@ class Run {
   for(String name:clients.keySet())if(count(name,"callerComplete")<n)return false;
   return true;
  }
- static void filter(String args)throws Exception{
-  Process p=new ProcessBuilder(("iptables-legacy "+args).split(" ")).redirectErrorStream(true).start();
+ static void firewall(String action)throws Exception{
+  Process p=new ProcessBuilder("/temporal-firewall",action).redirectErrorStream(true).start();
   String s=new String(p.getInputStream().readAllBytes());
   if(!s.isEmpty())log.println(s);
-  if(p.waitFor()!=0)throw new IOException(args);
+  if(p.waitFor()!=0)throw new IOException("Guest firewall failed: "+action);
  }
  static void snap()throws Exception{
   for(String n:clients.keySet()){
@@ -69,6 +69,7 @@ class Run {
   for(String f:List.of("tcp","tcp6"))for(String line:Files.readAllLines(Path.of("/proc/net/"+f)))if(line.contains(":46A0"))tcp.println(read+" "+round+" "+ms()+" "+line);
  }
  public static void main(String[] args)throws Exception{
+  firewall("check");
   pool=new PrintWriter("pool.csv");pool.println("client,round,ms,leased,pending,available");tcp=new PrintWriter("sockets.txt");
   Process server=start("jetty",false);
   try{
@@ -93,13 +94,16 @@ class Run {
      zero=System.nanoTime();log.println("start "+read+" "+round+" "+Instant.now());
      burst(1);until(()->count("jetty","requestArrival")>=arr+8);
      Thread.sleep(80);
-     filter("-A OUTPUT -o lo -p tcp --sport 18080 -j DROP");
-     filter("-A OUTPUT -o lo -p tcp --dport 18080 -j DROP");
-     log.println("drop "+ms()+" "+Instant.now());
-     
-     while(ms()<2200 || !done(base+1)){snap();Thread.sleep(80);if(ms()>8500)throw new IOException("stuck");}
-     snap();filter("-nvxL OUTPUT");
-     filter("-F OUTPUT");log.println("restore "+ms()+" "+Instant.now());
+     firewall("start");
+     try {
+      log.println("drop "+ms()+" "+Instant.now());
+      while(ms()<2200 || !done(base+1)){snap();Thread.sleep(80);if(ms()>8500)throw new IOException("stuck");}
+      snap();
+      firewall("stats");
+     } finally {
+      firewall("stop");
+     }
+     log.println("restore "+ms()+" "+Instant.now());
      burst(1);Thread.sleep(200);snap();until(()->done(base+2));snap();
      pool.flush();tcp.flush();log.println("recovered "+ms()+" "+Instant.now());
     }

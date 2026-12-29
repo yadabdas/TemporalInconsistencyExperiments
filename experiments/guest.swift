@@ -7,7 +7,7 @@ class Delegate:NSObject,VZVirtualMachineDelegate {
 let config=VZVirtualMachineConfiguration()
 let loader=VZLinuxBootLoader(kernelURL:path("kernel"))
 loader.initialRamdiskURL=path("ramdisk")
-loader.commandLine="console=hvc0 quiet panic=-1 rdinit=/init"
+loader.commandLine="console=hvc0 quiet panic=-1 rdinit=/init temporal.guest=1"
 config.bootLoader=loader
 config.cpuCount=4
 config.memorySize=4*1024*1024*1024

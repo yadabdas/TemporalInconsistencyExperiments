@@ -10,6 +10,8 @@ def add(n,b=b'',m=0o100755):
  out.write(h+b'\0'*(-len(h)%4)+b+b'\0'*(-len(b)%4))
 vm=P(os.environ.get('VM_BASE','../../.vm'))
 P('kernel').write_bytes((vm/'kernel').read_bytes())
+add('temporal-guest',b'1',0o100400)
+add('temporal-firewall',P(__file__).with_name('guest-firewall').read_bytes())
 base=vm/'root'
 for x in base.rglob('*'):
  n=str(x.relative_to(base))

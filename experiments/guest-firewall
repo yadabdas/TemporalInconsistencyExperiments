@@ -1,0 +1,52 @@
+#!/bin/sh
+# Packed into the disposable guest only. Never accept arbitrary firewall arguments.
+set -eu
+refuse() { echo "Refusing firewall changes outside the isolated experiment VM" >&2; exit 1; }
+[ -f /temporal-guest ] && [ -r /proc/cmdline ] || refuse
+case " $(cat /proc/cmdline) " in
+  *" temporal.guest=1 "*) ;;
+  *) refuse ;;
+esac
+[ -d /sys/class/net/lo ] || refuse
+for iface in /sys/class/net/*; do
+  [ "$iface" = /sys/class/net/lo ] || refuse
+done
+
+ipt=/usr/sbin/iptables-legacy
+chain=TEMPORAL_18080
+owner=/run/temporal-firewall
+jump() { "$ipt" "$1" OUTPUT -o lo -p tcp -j "$chain"; }
+case "${1:-}" in
+  prepare)
+    # -N fails on a name collision. Never adopt an existing chain.
+    "$ipt" -N "$chain"
+    touch "$owner"
+    "$ipt" -A "$chain" -p tcp --sport 18080 -j DROP
+    "$ipt" -A "$chain" -p tcp --dport 18080 -j DROP
+    ;;
+  cleanup)
+    [ -f "$owner" ] || exit 0
+    if jump -C 2>/dev/null; then jump -D; fi
+    for port in --sport --dport; do
+      if "$ipt" -C "$chain" -p tcp "$port" 18080 -j DROP 2>/dev/null; then
+        "$ipt" -D "$chain" -p tcp "$port" 18080 -j DROP
+      fi
+    done
+    "$ipt" -X "$chain"
+    rm -f "$owner"
+    ;;
+  check|start|stats|stop)
+    [ -f "$owner" ] || refuse
+    case "$1" in
+      check) exit 0 ;;
+      start)
+        if jump -C 2>/dev/null; then echo "Packet loss already active" >&2; exit 1; fi
+        "$ipt" -Z "$chain"
+        jump -A
+        ;;
+      stats) "$ipt" -nvxL "$chain" ;;
+      stop) jump -D ;;
+    esac
+    ;;
+  *) exit 2 ;;
+esac
