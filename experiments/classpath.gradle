@@ -5,6 +5,7 @@ allprojects {
    def changed = configurations.runtimeClasspath.copyRecursive()
    changed.resolutionStrategy.force('org.apache.httpcomponents.client5:httpclient5:5.7')
    doLast {
+    file('build/paired').mkdirs()
     [old:configurations.runtimeClasspath, next:changed].each { key,libs ->
       file("build/paired/${key}.txt").text=libs.asPath
       println libs.files.findAll {it.name.startsWith('http')}.collect {it.name}

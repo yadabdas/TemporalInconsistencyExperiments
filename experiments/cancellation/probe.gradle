@@ -1,0 +1,46 @@
+// Load only with -I. The project's dependencies and runtime are unchanged.
+allprojects {
+    afterEvaluate {
+        tasks.register('cancellationProbe') {
+            def version = providers.gradleProperty('probeVersion').orNull
+            def libs = version ? configurations.detachedConfiguration(
+                    dependencies.create("org.apache.httpcomponents.client5:httpclient5:$version"),
+                    dependencies.create('org.eclipse.jetty:jetty-server:12.0.33'),
+                    dependencies.create('ch.qos.logback:logback-classic:1.5.32')) : configurations.runtimeClasspath
+            def runs = providers.gradleProperty('probeRuns').getOrElse('20').toInteger()
+            def launcher = javaToolchains.launcherFor(java.toolchain)
+            def execOps = services.get(org.gradle.process.ExecOperations)
+            doLast {
+                def dir = layout.buildDirectory.dir("cancel-probe/${version ?: 'project'}").get().asFile
+                dir.mkdirs()
+                def bin = launcher.get().metadata.installationPath.dir('bin')
+                def src = file('experiments/cancellation')
+                def exportFlag = '--add-exports=java.base/jdk.internal.org.objectweb.asm=ALL-UNNAMED'
+                def cp = files(dir, file('src/main/resources'), libs)
+                println libs.files.collect { it.name }
+                execOps.exec {
+                    commandLine bin.file('javac'), exportFlag, '-cp', libs.asPath, '-d', dir,
+                        new File(src,'Weave.java'), new File(src,'Probe.java')
+                }
+                def overlay = new File(dir, 'overlay')
+                if (!version) {
+                    execOps.exec { commandLine bin.file('java'), exportFlag, '-cp', cp.asPath, 'Weave', overlay }
+                }
+                for (mode in (version ? ['stock'] : ['stock','trace','guard'])) {
+                    def log = new File(dir,mode+'.log')
+                    log.withOutputStream { stream ->
+                        execOps.exec {
+                            commandLine bin.file('java'), "-Dmode=$mode", '-cp',
+                                (mode=='stock' ? cp : files(overlay,cp)).asPath, 'Probe', runs.toString()
+                            standardOutput = stream
+                        }
+                    }
+                    def rows = log.readLines().findAll { it.startsWith('RESULT,') }
+                    assert rows.size() == 2*runs
+                    println rows.countBy { it.split(',')[[1,2,4,5,6,7,8]] }
+                    println log
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,5 @@
+.gradle/
+build/
+events/
+.idea/
+.vm/

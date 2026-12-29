@@ -1,4 +1,4 @@
-import gzip,tarfile,stat,os,glob,pathlib
+import os,glob,pathlib,sys
 P=pathlib.Path
 out=open('ready.img','wb')
 seen=set()
@@ -17,14 +17,15 @@ for x in base.rglob('*'):
  if x.is_symlink():add(n,os.readlink(x).encode(),0o120777)
  elif x.is_file():add(n,x.read_bytes())
  elif x.is_dir():add(n,b'',0o40755)
-for ver in ['old','next']:
- for j in P(ver+'.txt').read_text().strip().split(':'):
-  add(ver+'/'+P(j).name,P(j).read_bytes())
-for folder in ['overlay','../classes/java/main','../resources/main']:
- for x in P(folder).rglob('*'):
-  if x.is_file():add('classes/'+str(x.relative_to(folder)),x.read_bytes())
-for folder in ['trace','forced']:
- for x in P(folder).rglob('*.class'):add(str(x),x.read_bytes())
+if '--smoke' not in sys.argv:
+ for ver in ['old','next']:
+  for j in P(ver+'.txt').read_text().strip().split(':'):
+   add(ver+'/'+P(j).name,P(j).read_bytes())
+ for folder in ['overlay','../classes/java/main','../resources/main']:
+  for x in P(folder).rglob('*'):
+   if x.is_file():add('classes/'+str(x.relative_to(folder)),x.read_bytes())
+ for folder in ['trace','forced']:
+  for x in P(folder).rglob('*.class'):add(str(x),x.read_bytes())
 add('work',b'',0o40777)
 add('init',P('init').read_bytes())
 for p in glob.glob('Run*.class'):add('classes/'+p,P(p).read_bytes())
