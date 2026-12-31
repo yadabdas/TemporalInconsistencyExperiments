@@ -1,3 +1,8 @@
+/*
+ * Copyright 2026 https://github.com/yadabdas
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
