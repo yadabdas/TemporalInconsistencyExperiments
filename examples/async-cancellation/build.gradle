@@ -1,0 +1,14 @@
+plugins { id 'application' }
+repositories { mavenCentral() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+sourceSets.main.java { srcDir '.'; include 'CancelDemo.java' }
+dependencies {
+    runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
+    implementation 'software.amazon.awssdk:dynamodb:2.61.7'
+    implementation 'software.amazon.awssdk:aws-crt-client:2.61.7'
+}
+application { mainClass = 'CancelDemo' }
+run {
+    systemProperty 'aws.enableDefaultSocketTimeout2026', 'false'
+    systemProperty 'aws.disableEc2Metadata', 'true'
+}
